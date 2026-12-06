@@ -6,9 +6,9 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 contract BsalPerpetual {
     IERC20 public immutable usdt;
 
-    mapping (address => uint256) public lpBalances;         // Total amount in the pool
-    mapping (address => uint256) public TraderCollateral;   // Total amoung trader has
-    mapping (address => uint256) private TraderLeverage;    //Total leverage user got 
+    mapping(address => uint256) public lpBalances; // Total amount in the pool
+    mapping(address => uint256) public TraderCollateral; // Total amoung trader has
+    mapping(address => uint256) private traderPositionSize; //Total leverage user got
 
     uint256 public totalLiquidity;
     uint256 public reservedLiquidity;
@@ -19,8 +19,8 @@ contract BsalPerpetual {
         usdt = IERC20(_usdt);
     }
 
-    function deposit(uint256 amount) public{
-        if(amount < MIN_DEPOSIT){
+    function deposit(uint256 amount) public {
+        if (amount < MIN_DEPOSIT) {
             revert("Deposit atleast $10 !");
         }
 
@@ -34,12 +34,12 @@ contract BsalPerpetual {
         totalLiquidity += amount;
     }
 
-    function withdraw(uint256 amount) public{
-        if(amount > lpBalances[msg.sender]){
+    function withdraw(uint256 amount) public {
+        if (amount > lpBalances[msg.sender]) {
             revert("Insufficient balance to withdraw!");
         }
 
-        if(totalLiquidity - amount <= reservedLiquidity) {
+        if (totalLiquidity - amount <= reservedLiquidity) {
             revert("Some amount you want to withdraw is already in use!");
         }
 
@@ -53,24 +53,48 @@ contract BsalPerpetual {
     }
 
     function depositCollateral(uint256 amount) public {
-        
+        require(amount > 1e6,"Minimum deposit should be $1");
+
+        bool success = usdt.transferFrom(msg.sender, address(this), amount);
+
+        if (!success) {
+            revert("USDT transfer failed!");
+        }
+
+        TraderCollateral[msg.sender] += amount;       
     }
 
     function askLeverage(uint256 leverage) public {
-        if(TraderCollateral[msg.sender] < 1e6){
-            revert("Please Deposit more than $1 Collateral First To Get Leverage");
+        if (traderPositionSize[msg.sender] != 0) {
+            revert("You already have a Trade Leverage booked");
         }
 
-        if(leverage < 2 || leverage > 5) {
-            revert("You are supposed to ask atleast more than 2x and less than 5x for leverage!");
+        if (TraderCollateral[msg.sender] < 1e6) {
+            revert(
+                "Please Deposit more than $1 Collateral First To Get Leverage"
+            );
         }
 
+        if (leverage < 2 || leverage > 5) {
+            revert(
+                "You are supposed to ask atleast more than 2x and less than 5x for leverage!"
+            );
+        }
 
+        uint256 LeverageToBeAdded = TraderCollateral[msg.sender] * leverage;
+
+        require(
+            reservedLiquidity + LeverageToBeAdded <= TotalLiquidityToTrade(),
+            "Sorry, No funds available to Trade!"
+        );
+
+        traderPositionSize[msg.sender] += LeverageToBeAdded;
+        reservedLiquidity += LeverageToBeAdded;
     }
 
     function liquidateUser() public {}
- 
-    function TotalLiquidityToTrade() private view returns(uint256){
+
+    function TotalLiquidityToTrade() private view returns (uint256) {
         return (totalLiquidity * 70) / 100;
     }
 
